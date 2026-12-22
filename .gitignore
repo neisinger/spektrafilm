@@ -190,3 +190,23 @@ uv.lock
 
 # claude
 .claude
+
+################################################################################
+# Docker & Portainer
+
+# Environment file (contains sensible configuration)
+.env
+!.env.example
+
+# Docker build artifacts
+docker-compose.override.yml
+docker-compose.local.yml
+.dockerignore.local
+
+# Portainer stack exports
+portainer-stack-*.json
+portainer-*.yml
+
+# Docker volumes (ephemeral, regenerated)
+docker-volumes/
+docker-data/

@@ -1,0 +1,124 @@
+version: "3.8"
+
+services:
+  # Web-Interface: FastAPI + modernes HTML/JS Frontend für Film-Simulation
+  gui:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.gui
+    
+    init: true
+    restart: unless-stopped
+    
+    # Sicherheit: Minimale Berechtigungen
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    read_only: true
+    
+    # Speicher & Ressourcen
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    mem_limit: 512m
+    
+    # Zugriff: Bindung an konfigurierte IP und Port
+    ports:
+      - "${FILMLAB_BIND_IP}:${FILMLAB_PORT:-8091}:8000"
+    
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+      FILMLAB_ALLOWED_HOSTS: "${FILMLAB_ALLOWED_HOSTS:-}"
+      TMPDIR: /exchange/upload-tmp
+    
+    command:
+      - python
+      - "-m"
+      - "uvicorn"
+      - "gui:app"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8000"
+      - "--no-proxy-headers"
+      - "--limit-concurrency"
+      - "24"
+    
+    volumes:
+      - exchange:/exchange
+      - ./docker/shared.py:/app/shared.py:ro
+      - ./docker/gui.py:/app/gui.py:ro
+      - ./docker/index.html:/app/index.html:ro
+    
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - "-c"
+        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/healthz',timeout=3).close()"
+      interval: 20s
+      timeout: 5s
+      retries: 3
+    
+    depends_on:
+      spektrafilm:
+        condition: service_started
+
+  # Render-Engine: Spektrafilm Film-Simulator
+  # Simuliert: Negativ → Papier → Scan mit spektralen Eigenschaften
+  spektrafilm:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.renderer
+    
+    init: true
+    restart: unless-stopped
+    
+    # Isolierung: Kein externer Netzwerkzugriff
+    network_mode: none
+    
+    # Sicherheit
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    read_only: true
+    
+    # Ressourcen
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    mem_limit: "${FILMLAB_RENDER_MEM:-12g}"
+    
+    # CPU & Rendering-Konfiguration
+    environment:
+      NUMBA_NUM_THREADS: "${FILMLAB_CPU_THREADS:-4}"
+      OMP_NUM_THREADS: "${FILMLAB_CPU_THREADS:-4}"
+      OPENBLAS_NUM_THREADS: "1"
+      NUMBA_CACHE_DIR: /exchange/numba
+      MPLCONFIGDIR: /tmp/matplotlib
+      XDG_CACHE_HOME: /tmp
+      ENGINE_REF: "${ENGINE_REF:-500bc429b7e93450ef228305c319dc03d8e185d1}"
+    
+    command:
+      - python
+      - /app/renderer.py
+    
+    volumes:
+      - exchange:/exchange
+      - ./docker/shared.py:/app/shared.py:ro
+      - ./docker/renderer.py:/app/renderer.py:ro
+
+volumes:
+  exchange:
+    driver: local
+    # Optional: Externe Speicherung für Persistenz zwischen Restarts
+    # driver_opts:
+    #   type: nfs
+    #   o: addr=192.168.1.1,vers=4,soft,timeo=180,bg,tcp,rw
+    #   device: ":/export/filmlab"
+
+networks:
+  default:
+    name: filmlab-network
+    driver: bridge

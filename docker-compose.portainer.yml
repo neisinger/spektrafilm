@@ -1,0 +1,155 @@
+version: "3.8"
+
+services:
+  # Web-Interface: FastAPI + modernes HTML/JS Frontend
+  gui:
+    image: python:3.13-slim-bookworm
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM python:3.13-slim-bookworm
+        ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+        RUN python -m pip install --no-cache-dir --only-binary=:all: \
+            fastapi==0.168.3 uvicorn==0.58.0 python-multipart==0.0.37 \
+         && install -d -o 10001 -g 10001 /exchange /app
+        USER 10001:10001
+        WORKDIR /app
+    
+    init: true
+    restart: unless-stopped
+    
+    # Sicherheit
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    read_only: true
+    
+    # Ressourcen & Storage
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    mem_limit: 512m
+    
+    # Netzwerk
+    ports:
+      - "${FILMLAB_BIND_IP}:${FILMLAB_PORT:-8091}:8000"
+    
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+      FILMLAB_ALLOWED_HOSTS: "${FILMLAB_ALLOWED_HOSTS:-}"
+      TMPDIR: /exchange/upload-tmp
+    
+    command:
+      - python
+      - "-m"
+      - "uvicorn"
+      - "gui:app"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8000"
+      - "--no-proxy-headers"
+      - "--limit-concurrency"
+      - "24"
+    
+    volumes:
+      - exchange:/exchange
+      - ./docker/shared.py:/app/shared.py:ro
+      - ./docker/gui.py:/app/gui.py:ro
+      - ./docker/index.html:/app/index.html:ro
+    
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - "-c"
+        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/healthz',timeout=3).close()"
+      interval: 20s
+      timeout: 5s
+      retries: 3
+    
+    depends_on:
+      spektrafilm:
+        condition: service_started
+
+  # Render-Engine: Spektrafilm Film-Simulator
+  spektrafilm:
+    image: python:3.13-slim-bookworm
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM python:3.13-slim-bookworm
+        ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
+            NUMBA_NUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
+            MPLBACKEND=Agg ENGINE_REF=500bc429b7e93450ef228305c319dc03d8e185d1
+        RUN apt-get update \
+         && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 libgomp1 \
+         && rm -rf /var/lib/apt/lists/* \
+         && install -d -o 10001 -g 10001 /exchange /app
+        
+        # Install spektrafilm mit dependencies
+        RUN python - <<'PY'
+        import os, re, subprocess, sys
+        from importlib.metadata import requires
+        ref = os.environ["ENGINE_REF"]
+        url = "https://github.com/andreavolpato/spektrafilm/archive/" + ref + ".tar.gz"
+        pip = [sys.executable, "-m", "pip", "install", "--no-cache-dir"]
+        subprocess.check_call(pip + ["--no-deps", url])
+        skip = re.compile(r"^(napari|pyside6|qtpy)\b", re.I)
+        reqs = [e.strip() for e in (requires("spektrafilm") or [])
+                if ";" not in e and not skip.match(e)]
+        print("Installing:", reqs, flush=True)
+        subprocess.check_call(pip + ["--only-binary=:all:", "tifffile", *reqs])
+        PY
+        
+        USER 10001:10001
+        WORKDIR /app
+    
+    init: true
+    restart: unless-stopped
+    
+    # Isolierung: Kein Netzwerkzugriff nach außen
+    network_mode: none
+    
+    # Sicherheit
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    read_only: true
+    
+    # Ressourcen & Storage
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    mem_limit: "${FILMLAB_RENDER_MEM:-12g}"
+    
+    environment:
+      NUMBA_NUM_THREADS: "${FILMLAB_CPU_THREADS:-4}"
+      OMP_NUM_THREADS: "${FILMLAB_CPU_THREADS:-4}"
+      OPENBLAS_NUM_THREADS: "1"
+      NUMBA_CACHE_DIR: /exchange/numba
+      MPLCONFIGDIR: /tmp/matplotlib
+      XDG_CACHE_HOME: /tmp
+    
+    command:
+      - python
+      - /app/renderer.py
+    
+    volumes:
+      - exchange:/exchange
+      - ./docker/shared.py:/app/shared.py:ro
+      - ./docker/renderer.py:/app/renderer.py:ro
+
+volumes:
+  exchange:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=20g"
+
+networks:
+  default:
+    name: filmlab
+    driver: bridge

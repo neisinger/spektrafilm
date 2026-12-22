@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark"><title>AURELIS / FILMLAB</title>
+<style>
+:root{color-scheme:dark;--bg:#111315;--panel:#181b1e;--field:#22262a;--line:#41474c;--ink:#f0f1f2;--dim:#bcc3ca;--a:#ffba53}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,sans-serif}
+header,footer{display:flex;gap:24px;align-items:center;flex-wrap:wrap;padding:14px 20px;background:var(--panel);border-bottom:1px solid var(--line)}
+footer{border:0;border-top:1px solid var(--line);justify-content:space-between;color:var(--dim)}
+.brand{letter-spacing:.22em;font-weight:750}nav{display:flex;gap:18px;flex-wrap:wrap}nav a{color:var(--dim);text-decoration:none}
+a,nav a[aria-current]{color:var(--a)}nav a[aria-current]{border-bottom:2px solid}
+.work{display:grid;grid-template-columns:232px minmax(0,1fr) 290px;min-height:calc(100dvh - 112px)}
+aside,.control{padding:16px;background:var(--panel);min-width:0}
+aside{border-right:1px solid var(--line)}.control{border-left:1px solid var(--line)}
+h1{font-size:23px}h2{font-size:16px}h1,h2,p{margin:0 0 12px}
+.stage{display:grid;place-items:center;background:#191919;min-height:48vh;padding:12px}
+.stage.over{outline:2px solid var(--a);outline-offset:-2px}
+.stage img{max-width:100%;max-height:74vh;object-fit:contain}
+.empty{text-align:center;color:var(--dim)}.view{min-width:0;display:grid;grid-template-rows:auto 1fr auto}
+.rail,.strip{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 12px}
+.rail{border-bottom:1px solid var(--line)}.strip{border-top:1px solid var(--line)}
+.line{border-top:1px solid var(--line);padding-top:12px;margin-top:16px}
+label{display:grid;gap:4px;margin:9px 0;color:var(--dim)}
+button,input,select{color:var(--ink);background:var(--field);font:inherit;border:1px solid var(--line);border-radius:0;padding:7px 9px}
+label input,label select,.control>.primary,progress{width:100%;min-width:0}
+select option{background:var(--field);color:var(--ink)}
+button{cursor:pointer}button:disabled{opacity:.5;cursor:default}.primary{background:var(--a);color:#17130e;font-weight:730}
+.stock{width:100%;text-align:left;background:transparent;border:0;border-bottom:1px solid var(--line)}
+.stock[aria-pressed=true]{color:var(--a);box-shadow:inset 2px 0 var(--a)}
+:focus-visible{outline:2px solid var(--a);outline-offset:2px}progress{accent-color:var(--a)}
+.measure{font:12px/1.5 ui-monospace,monospace;color:var(--dim)}output{overflow-wrap:anywhere}
+.page{max-width:1040px;padding:24px 20px;margin:auto}svg{display:block;width:100%;max-height:420px;background:var(--panel)}
+[hidden]{display:none!important}
+@media(max-width:900px){.work{grid-template-columns:164px minmax(0,1fr) 238px}}
+@media(max-width:690px){.work{display:block}aside,.control{border:0}}
+@media print{header,footer,aside,.control,.rail,.strip,.page,.empty{display:none!important}
+.work,.view,.stage{display:block;background:white;padding:0;min-height:0}.stage img{max-height:none}}
+</style></head>
+<body><header><span class="brand">AURELIS / FILMLAB</span><nav aria-label="Arbeitsbereiche">
+<a href="#entwickeln">01 Entwickeln</a><a href="#labor">02 Kennlinienlabor</a><a href="#modell">03 Modell</a>
+</nav></header>
+<main>
+<section id="entwickeln" class="work">
+  <aside><h1>Filmarchiv</h1><div id="films"></div></aside>
+  <div class="view">
+    <div class="rail"><button id="open">Bild öffnen</button><output id="picked"></output>
+      <input id="file" type="file" accept=".arw,.dng,.jpg,.jpeg,.png,.tif,.tiff,.webp" hidden></div>
+    <div id="drop" class="stage"><p id="empty" class="empty">Bild hier ablegen · mehrere Dateien zusammen ergeben einen Stapel</p>
+      <img id="view" alt="Entwickeltes Positiv" hidden></div>
+    <div class="strip"><label>Bild im Auftrag<select id="frame"></select></label>
+      <a id="tiff" hidden>16-Bit-TIFF laden</a><output id="metrics" class="measure"></output></div>
+  </div>
+  <div class="control"><h1>Entwicklung</h1><p id="selection">Warte auf den Filmkatalog …</p>
+    <label>Papier<select id="paper"></select></label>
+    <label>Belichtung · EV<input id="ev" type="number" value="0" min="-6" max="6" step=".1" required></label>
+    <label>Ausgabe<select id="mode"><option value="vorschau">Vorschau · bis 1200 px</option>
+      <option value="voll">Native Auflösung · 16-Bit-TIFF</option></select></label>
+    <button class="primary" id="go" disabled>Entwickeln</button>
+    <h2 class="line">Warteschlange</h2><label>Auftrag<select id="jobs"></select></label>
+    <button id="cancel" disabled>Abbrechen</button> <button id="del" disabled>Löschen</button>
+    <progress id="progress" max="1" value="0" aria-label="Fortschritt"></progress>
+    <output id="status" aria-live="polite"></output>
+  </div>
+</section>
+<section id="labor" class="page" hidden><h1>Kennlinienlabor</h1>
+  <p>Schreibgeschützte Ansicht der geladenen Film- und Papierprofile. Die Kurven stammen aus den spektrafilm-Paketen, nicht aus einer Messung dieses FILMLAB-Stacks.</p>
+  <label>Profil<select id="lab"></select></label><output id="labnote"></output>
+  <svg id="plot" viewBox="0 0 650 315" role="img" aria-label="Profilkennlinien: Dichte über log-Belichtung"></svg>
+</section>
+<section id="modell" class="page" hidden><h1>Modell</h1>
+  <p>Film-Modellierung mit spektrafilm von Andrea Volpato. Die Simulation führt lineares RGB durch virtuelles Negativ, Papier und Scan. Die spektralen Papier- und Scannerumrechnungen nutzen interne Interpolationstabellen. Das Bild wird nicht durch ein einzelnes Farb-LUT ersetzt.</p>
+  <p>RAW wird linear mit Kamera-Weißabgleich eingelesen. Andere Eingaben sind display-referred. TIFF wird als sRGB interpretiert; eingebettete TIFF-Eingabeprofile werden nicht ausgewertet. RGB-PNG läuft über den 8-Bit-Pfad. Ausgabe: RGB-TIFF mit 16 Bit je Kanal und sRGB-Profil.</p>
+  <p>Nur Negativfilmprofile. Kein frei simulierbares Entwicklerrezept, kein Seed-Regler, keine zugesicherte Bitidentität. Die verkleinerte Vorschau ist keine Kornmessung. Filmtreue zu einem konkreten realen Negativ ist nicht nachgewiesen.</p>
+  <p>Diese Station verändert keine Hersteller-PDFs oder FILMLAB-Altprofile. Löschst du einen Auftrag, werden seine Ausgaben vom Server entfernt.</p>
+  <button id="test">Systemtest einreihen</button><output id="teststatus" aria-live="polite"></output>
+</section>
+</main><footer><span>AURELIS · VIRTUELLE DUNKELKAMMER</span><span id="engine" class="measure">Renderer wird geprüft …</span></footer>
+<script>
+const el=id=>document.getElementById(id), text=(id,s)=>el(id).textContent=s;
+const val=id=>el(id).value;
+const opts=(id,rows,prefer)=>{const v=prefer??val(id);
+  el(id).replaceChildren(...rows.map(([a,b])=>new Option(b,a)));
+  if(rows.some(([a])=>a===v)) el(id).value=v;};
+async function api(path,init){
+  const r=await fetch(path,init);let d;
+  try{d=await r.json()}catch{throw Error("HTTP "+r.status)}
+  if(!r.ok)throw Error(typeof d.detail==="string"?d.detail:JSON.stringify(d.detail));
+  return d;
+}
+const post=(p,body)=>api(p,{method:"POST",body});
+const action=(id,f,where="status")=>el(id).onclick=async()=>{try{await f()}catch(e){text(where,e.message)}};
+function route(){
+  let id=location.hash.slice(1);
+  if(!["entwickeln","labor","modell"].includes(id))id="entwickeln";
+  for(const p of document.querySelectorAll("main>section"))p.hidden=p.id!==id;
+  for(const a of document.querySelectorAll("nav a")) a.hash==="#"+id?a.setAttribute("aria-current","page"):a.removeAttribute("aria-current");
+}
+addEventListener("hashchange",route);route();
+
+let c={films:[],papers:[]}, files=[], selected="", jid="", shown="", result=null,
+    sending=false, polling=false, loadedEngine="";
+function controls(){
+  el("go").disabled=sending||!c.online||!selected||!val("paper")||!files.length;
+  text("go",files.length>1?"Stapel entwickeln · "+files.length:"Entwickeln");
+}
+function setFiles(f){
+  if(f.length>12){text("status","Maximal 12 Dateien.");return}
+  files=[...f];text("picked",files.map(x=>x.name).join(" · "));controls();
+}
+action("open",()=>el("file").click());
+el("file").onchange=e=>{setFiles(e.target.files);e.target.value=""};
+el("drop").ondragover=e=>{e.preventDefault();el("drop").classList.add("over")};
+el("drop").ondragleave=()=>el("drop").classList.remove("over");
+el("drop").ondrop=e=>{e.preventDefault();el("drop").classList.remove("over");setFiles(e.dataTransfer.files)};
+function choose(id,useTarget){
+  selected=id;const f=c.films.find(x=>x.id===id);
+  text("selection",f?.name??"Kein Film verfügbar");
+  for(const b of el("films").children)b.setAttribute("aria-pressed",String(b.dataset.id===id));
+  if(useTarget&&c.papers.some(x=>x.id===f?.target)) el("paper").value=f.target;
+  controls();
+}
+function catalog(){
+  el("films").replaceChildren(...c.films.map(f=>{const b=document.createElement("button");
+    b.className="stock";b.dataset.id=f.id;b.textContent=f.name;b.onclick=()=>choose(f.id,true);return b}));
+  opts("paper",c.papers.map(p=>[p.id,p.name]),val("paper")||c.defaults?.paper);
+  choose(c.films.some(f=>f.id===selected)?selected:c.defaults?.film??"",false);
+  opts("lab",[...c.films,...c.papers].map(x=>[x.id,x.name]));curve();
+}
+function curve(){
+  const p=[...c.films,...c.papers].find(x=>x.id===val("lab"));
+  const svg=el("plot");svg.replaceChildren();
+  if(!p)return;
+  text("labnote",p.name+" · Dichteart: "+p.density+" · Profilmodell: "+p.channel);
+  const rows=p.curve.filter(r=>r[0]!==null), ds=rows.flatMap(r=>r.slice(1)).filter(x=>x!==null);
+  if(!rows.length||!ds.length)return;
+  const lo=Math.min(...rows.map(r=>r[0])), hi=Math.max(...rows.map(r=>r[0])),
+        d0=Math.min(0,...ds), d1=Math.max(.01,...ds);
+  const X=x=>46+565*(x-lo)/Math.max(hi-lo,1e-9),Y=y=>263-231*(y-d0)/(d1-d0);
+  function add(tag,attr,label){
+    const e=document.createElementNS("http://www.w3.org/2000/svg",tag);
+    for(const [k,v] of Object.entries(attr))e.setAttribute(k,v);
+    if(label)e.textContent=label;svg.append(e);
+  }
+  add("path",{d:"M46 32V263H611",fill:"none",stroke:"#bcc3ca"});
+  for(let i=1;i<=3;i++){
+    let d="";let start=true;
+    for(const r of rows){
+      if(r[i]===null){start=true;continue}
+      d+=(start?"M":"L")+X(r[0])+" "+Y(r[i])+" ";start=false;
+    }
+    add("path",{d,fill:"none",stroke:"#ffba53","stroke-width":2,
+                "stroke-dasharray":["","0","8 4","2 4"][i]});
+  }
+  add("text",{x:12,y:28,fill:"#f0f1f2"},"D");
+  add("text",{x:46,y:284,fill:"#f0f1f2"},lo.toFixed(2));
+  add("text",{x:564,y:284,fill:"#f0f1f2"},hi.toFixed(2));
+  add("text",{x:274,y:305,fill:"#f0f1f2"},"log-Belichtung");
+}
+el("lab").onchange=curve;
+function resetImage(){
+  shown="";result=null;el("view").hidden=true;el("empty").hidden=false;
+  el("view").removeAttribute("src");el("tiff").hidden=true;opts("frame",[]);text("metrics","");
+}
+function draw(){
+  const i=Number(val("frame")), r=result?.images[i];
+  if(!r)return;
+  const base="/api/jobs/"+shown+"/asset/"+i;
+  el("view").src=base+".png";el("view").hidden=false;el("empty").hidden=true;
+  el("tiff").hidden=!r.tiff;
+  if(r.tiff)el("tiff").href=base+".tiff";
+  text("metrics",r.width+" × "+r.height+" · "+r.seconds+" s · "+r.peak_mib+" MiB Prozessspitze · "+r.source);
+}
+el("frame").onchange=draw;
+action("go",async()=>{
+  if(!el("ev").reportValidity())return;
+  const f=new FormData();for(const x of files)f.append("images",x);
+  f.set("film",selected);f.set("paper",val("paper"));f.set("ev",val("ev"));f.set("mode",val("mode"));
+  sending=true;controls();text("status","Upload läuft …");
+  try{jid=(await post("/api/jobs",f)).id;await poll()}
+  finally{sending=false;controls()}
+});
+action("test",async()=>{
+  jid=(await post("/api/test")).id;text("teststatus","Graukeil eingereiht.");
+  location.hash="entwickeln";await poll();
+},"teststatus");
+action("cancel",async()=>{if(jid)await post("/api/jobs/"+jid+"/cancel");});
+action("del",async()=>{
+  if(!jid||!confirm("Auftrag und seine Ausgaben vom Server löschen?"))return;
+  await api("/api/jobs/"+jid,{method:"DELETE"});jid="";resetImage();await poll();
+});
+el("jobs").onchange=()=>{jid=val("jobs");resetImage();poll()};
+async function poll(){
+  if(polling)return;polling=true;
+  try{
+    const h=await api("/healthz");
+    if(!loadedEngine||(h.renderer&&!c.online)){
+      c=await api("/api/catalog");
+      if(c.engine&&c.engine!==loadedEngine){loadedEngine=c.engine;catalog();}
+    }
+    c.online=h.renderer;controls();
+    text("engine",h.renderer&&c.version?"spektrafilm "+c.version+" · "+c.engine.slice(0,8):"Renderer startet oder ist nicht erreichbar");
+    const list=await api("/api/jobs");
+    opts("jobs",list.map(x=>[x.id,x.state+" · "+x.label]),jid);jid=val("jobs");
+    el("cancel").disabled=true;el("del").disabled=true;
+    if(!jid){text("status",h.renderer?"Bereit.":"Warte auf Renderer …");el("progress").value=0;return;}
+    const requested=jid,s=await api("/api/jobs/"+requested);
+    if(jid!==requested)return;
+    const active=["wartet","läuft"].includes(s.state);
+    el("cancel").disabled=!active;el("del").disabled=active;
+    el("progress").value=s.state==="fertig"?1:s.progress?.fraction??0;
+    text("status",[s.state,active?s.progress?.stage:null,s.detail].filter(Boolean).join(" · "));
+    if(s.result&&shown!==s.id){
+      result=s.result;shown=s.id;
+      opts("frame",result.images.map((r,i)=>[String(i),(i+1)+" · "+r.name]),"0");draw();
+    }else if(!s.result&&shown)resetImage();
+  }catch(e){text("status",e.message)}finally{polling=false}
+}
+setInterval(poll,2000);poll();
+</script></body></html>
