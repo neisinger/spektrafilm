@@ -21,9 +21,12 @@ import numpy as np
 from pydantic import BaseModel, Field
 
 try:
-    import fitz  # PyMuPDF
+    import pymupdf as fitz
 except ImportError:
-    fitz = None
+    try:
+        import fitz
+    except ImportError:
+        fitz = None
 
 logger = logging.getLogger(__name__)
 
