@@ -8,10 +8,26 @@ services:
       context: .
       dockerfile_inline: |
         FROM python:3.13-slim-bookworm
-        ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+        ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/app FILMLAB_BIND_IP=0.0.0.0
         RUN python -m pip install --no-cache-dir --only-binary=:all: \
             fastapi==0.168.3 uvicorn==0.58.0 python-multipart==0.0.37 \
          && install -d -o 10001 -g 10001 /exchange /app
+        
+        # Install spektrafilm package and dependencies (without GUI deps)
+        RUN python - <<'PY'
+        import os, re, subprocess, sys
+        from importlib.metadata import requires
+        ref = os.environ.get("ENGINE_REF", "500bc429b7e93450ef228305c319dc03d8e185d1")
+        url = f"https://github.com/andreavolpato/spektrafilm/archive/{ref}.tar.gz"
+        pip = [sys.executable, "-m", "pip", "install", "--no-cache-dir"]
+        subprocess.check_call(pip + ["--no-deps", url])
+        skip = re.compile(r"^(napari|pyside6|qtpy|markdown|pyconify)\b", re.I)
+        reqs = [e.strip() for e in (requires("spektrafilm") or [])
+                if ";" not in e and not skip.match(e)]
+        print("Installing Spektrafilm dependencies:", reqs, flush=True)
+        subprocess.check_call(pip + ["--only-binary=:all:", "tifffile", *reqs])
+        PY
+        
         USER 10001:10001
         WORKDIR /app
     
