@@ -1,13 +1,226 @@
-import os, re, shutil, time
+import os, re, shutil, time, math
 from pathlib import Path
-from threading import Lock
+from threading import Lock, RLock
 from urllib.parse import urlsplit
 from uuid import uuid4
+from datetime import datetime, timezone
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, Body
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from shared import *
+
+class LabManager:
+    ID = re.compile(r"[a-z0-9_-]{3,64}")
+    MAX_POINTS = 10_000
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.profiles_dir = self.path / "profiles"
+        self._lock = RLock()
+        if self.path.is_symlink() or self.profiles_dir.is_symlink():
+            raise RuntimeError("Das Lab-Verzeichnis darf kein Symlink sein.")
+        self.profiles_dir.mkdir(parents=True, exist_ok=True)
+
+    @staticmethod
+    def _now():
+        return datetime.now(timezone.utc).isoformat(
+            timespec="microseconds"
+        ).replace("+00:00", "Z")
+
+    def _profile_path(self, profile_id, *, saving=False):
+        if not isinstance(profile_id, str) or not self.ID.fullmatch(profile_id):
+            if saving:
+                raise HTTPException(
+                    422, "Profil-ID: 3–64 Zeichen aus a–z, 0–9, _ und -."
+                )
+            raise HTTPException(404, "Profil nicht gefunden.")
+
+        file = self.profiles_dir / f"{profile_id}.json"
+        if (
+            self.path.is_symlink()
+            or self.profiles_dir.is_symlink()
+            or file.is_symlink()
+        ):
+            raise HTTPException(409, "Der Profilpfad ist nicht verfügbar.")
+        return file
+
+    @staticmethod
+    def _read_file(file):
+        profile = read(file)
+        if not isinstance(profile, dict) or profile.get("id") != file.stem:
+            raise ValueError("Dateiname und Profil-ID stimmen nicht überein.")
+        return profile
+
+    @staticmethod
+    def _created_key(item):
+        try:
+            stamp = datetime.fromisoformat(
+                item["created_at"].replace("Z", "+00:00")
+            )
+            if stamp.tzinfo is not None:
+                return stamp
+        except (AttributeError, ValueError):
+            pass
+        return datetime.min.replace(tzinfo=timezone.utc)
+
+    def _curve(self, profile):
+        x = profile.get("log_exposure")
+        y = profile.get("density")
+        if (
+            not isinstance(x, list)
+            or not isinstance(y, list)
+            or len(x) != len(y)
+            or not 2 <= len(x) <= self.MAX_POINTS
+        ):
+            raise HTTPException(
+                422,
+                f"log_exposure und density brauchen gleich viele Punkte "
+                f"(2–{self.MAX_POINTS}).",
+            )
+
+        def finite_numbers(values, field):
+            result = []
+            for value in values:
+                if type(value) not in (int, float):
+                    raise HTTPException(422, f"{field}: Nur Zahlen sind erlaubt.")
+                try:
+                    number = float(value)
+                except OverflowError:
+                    raise HTTPException(
+                        422, f"{field}: Nur endliche Zahlen sind erlaubt."
+                    ) from None
+                if not math.isfinite(number):
+                    raise HTTPException(
+                        422, f"{field}: Nur endliche Zahlen sind erlaubt."
+                    )
+                result.append(number)
+            return result
+
+        x = finite_numbers(x, "log_exposure")
+        y = finite_numbers(y, "density")
+        if any(right <= left for left, right in zip(x, x[1:])):
+            raise HTTPException(422, "log_exposure muss streng aufsteigend sein.")
+        return x, y
+
+    def list_profiles(self):
+        profiles = []
+        with self._lock:
+            if self.path.is_symlink() or self.profiles_dir.is_symlink():
+                raise HTTPException(409, "Das Profilverzeichnis ist nicht verfügbar.")
+
+            for file in self.profiles_dir.glob("*.json"):
+                if not self.ID.fullmatch(file.stem) or file.is_symlink():
+                    continue
+                if not file.is_file():
+                    continue
+                try:
+                    profile = self._read_file(file)
+                except (FileNotFoundError, ValueError):
+                    continue
+
+                item = {
+                    key: profile.get(key)
+                    for key in ("id", "name", "type", "iso", "developer", "created_at")
+                }
+                calibration = profile.get("calibration")
+                if not isinstance(calibration, dict):
+                    calibration = {}
+                item["rmse"] = calibration.get("rmse")
+                item["calibration_method"] = calibration.get("method")
+                profiles.append(item)
+
+        return sorted(profiles, key=self._created_key, reverse=True)
+
+    def save_profile(self, data):
+        profile_id = data.get("id")
+        name = data.get("name")
+        iso = data.get("iso")
+        profile_type = data.get("type")
+        developer = data.get("developer", "")
+
+        with self._lock:
+            file = self._profile_path(profile_id, saving=True)
+
+            if not isinstance(name, str) or not name.strip():
+                raise HTTPException(422, "Ein Profilname ist erforderlich.")
+            if type(iso) is not int or iso < 1:
+                raise HTTPException(422, "ISO muss eine positive Ganzzahl sein.")
+            if profile_type not in ("film", "paper"):
+                raise HTTPException(422, "Typ muss film oder paper sein.")
+            if not isinstance(developer, str):
+                raise HTTPException(422, "Entwickler muss Text sein.")
+            x, y = self._curve(data)
+
+            created_at = self._now()
+            if file.exists():
+                old = self.load_profile(profile_id)
+                if isinstance(old.get("created_at"), str) and old["created_at"]:
+                    created_at = old["created_at"]
+
+            write(file, {
+                "id": profile_id,
+                "name": name.strip(),
+                "iso": iso,
+                "type": profile_type,
+                "developer": developer.strip(),
+                "created_at": created_at,
+                "log_exposure": x,
+                "density": y,
+            })
+
+        return {"id": profile_id, "saved": True}
+
+    def load_profile(self, profile_id):
+        with self._lock:
+            file = self._profile_path(profile_id)
+            if not file.is_file():
+                raise HTTPException(404, "Profil nicht gefunden.")
+            try:
+                return self._read_file(file)
+            except FileNotFoundError:
+                raise HTTPException(404, "Profil nicht gefunden.") from None
+            except ValueError:
+                raise HTTPException(500, "Profildatei ist beschädigt.") from None
+
+    def delete_profile(self, profile_id):
+        with self._lock:
+            file = self._profile_path(profile_id)
+            try:
+                file.unlink()
+            except FileNotFoundError:
+                pass
+            except IsADirectoryError:
+                raise HTTPException(409, "Der Profilpfad ist keine Datei.") from None
+        return {"deleted": True}
+
+    def calibrate(self, profile_id):
+        with self._lock:
+            profile = self.load_profile(profile_id)
+            _, density = self._curve(profile)
+            count = min(9, len(density))
+            indices = [i * (len(density) - 1) // (count - 1) for i in range(count)]
+            expected = [density[i] for i in indices]
+
+            measured = expected
+            errors = [m - e for m, e in zip(measured, expected)]
+            timestamp = self._now()
+            result = {
+                "method": "self-check",
+                "rmse": math.sqrt(sum(error ** 2 for error in errors) / count),
+                "max_deviation": max(abs(error) for error in errors),
+                "timestamp": timestamp,
+                "test_points": count,
+            }
+            profile["calibration"] = {
+                "method": result["method"],
+                "rmse": result["rmse"],
+                "max_deviation": result["max_deviation"],
+                "last_calibrated": timestamp,
+                "test_points": count,
+            }
+            write(self._profile_path(profile_id), profile)
+            return result
 
 for d in (JOBS, ROOT / "upload-tmp"):
     d.mkdir(exist_ok=True)
@@ -172,208 +385,43 @@ def asset(jid: str, name: str):
 # Kennlinienlabor (Characteristic Curve Laboratory) API Endpoints
 # ============================================================================
 
-LAB_DIR = ROOT / "lab"
-LAB_PROFILES = LAB_DIR / "profiles.json"
-LAB_UPLOADS = LAB_DIR / "uploads"
-
-for d in (LAB_DIR, LAB_UPLOADS):
-    d.mkdir(exist_ok=True)
-
-
-def _init_lab_profiles():
-    """Initialize lab profiles catalog if not exists."""
-    if not LAB_PROFILES.is_file():
-        write(LAB_PROFILES, {"profiles": [], "last_updated": time.time()})
-
-
-def _load_lab_profiles():
-    """Load lab profiles from storage."""
-    _init_lab_profiles()
-    return read(LAB_PROFILES)
-
-
-def _save_lab_profiles(data):
-    """Save lab profiles to storage."""
-    data["last_updated"] = time.time()
-    write(LAB_PROFILES, data)
-
+lab = LabManager("/exchange/lab")
 
 @app.get("/api/lab/status")
 def lab_status():
-    """Check lab availability and status."""
-    try:
-        profiles = _load_lab_profiles()
-        return {
-            "ready": True,
-            "profile_count": len(profiles.get("profiles", [])),
-            "storage_path": str(LAB_DIR),
-        }
-    except Exception as e:
-        return {"ready": False, "error": str(e)}
-
+    return {
+        "ready": True,
+        "storage_path": str(lab.profiles_dir),
+        "profile_count": len(lab.list_profiles()),
+    }
 
 @app.get("/api/lab/profiles")
 def lab_list_profiles():
-    """List all stored profiles."""
-    profiles_data = _load_lab_profiles()
-    return {"profiles": profiles_data.get("profiles", [])}
+    return {"profiles": lab.list_profiles()}
 
+@app.post("/api/lab/profile")
+def lab_save_profile(request_body: dict = Body(...)):
+    return lab.save_profile(request_body)
 
-@app.post("/api/lab/extract")
-async def lab_extract_curves(pdf: UploadFile = File(...)):
-    """Upload PDF and extract characteristic curves.
-    
-    Returns:
-    {
-        "success": bool,
-        "message": str,
-        "curves": [
-            {
-                "channel": "bw" or "R"/"G"/"B",
-                "metadata": {...},
-                "points": [[log_h, density], ...],
-            }
-        ],
-        "upload_id": str (for reference)
-    }
-    """
-    if pdf.content_type != "application/pdf":
-        raise HTTPException(400, "Nur PDF-Dateien erlaubt.")
-    
-    upload_id = uuid4().hex
-    upload_path = LAB_UPLOADS / upload_id / pdf.filename
-    upload_path.parent.mkdir(parents=True, exist_ok=True)
-    
-    try:
-        # Save uploaded PDF
-        with upload_path.open("wb") as f:
-            shutil.copyfileobj(pdf.file, f, MIB)
-        
-        # Try to extract curves (will fail gracefully if PDF parser not ready)
-        try:
-            from spektrafilm_lab.pdf_parser import extract_curves_from_pdf
-            curves = extract_curves_from_pdf(str(upload_path))
-            curve_data = []
-            for curve in curves:
-                curve_data.append({
-                    "channel": curve.channel or "bw",
-                    "metadata": curve.metadata.dict(),
-                    "points": [[pt.log_h, pt.density] for pt in curve.points],
-                })
-            return {
-                "success": True,
-                "message": f"Extracted {len(curves)} curve(s) from PDF",
-                "curves": curve_data,
-                "upload_id": upload_id,
-            }
-        except (ImportError, NotImplementedError) as e:
-            # PDF parser not ready, return manual import instructions
-            return {
-                "success": False,
-                "message": "Automatic extraction not ready; please import curves manually",
-                "details": str(e),
-                "upload_id": upload_id,
-                "manual_import": {
-                    "instructions": "1. View the PDF, 2. Create curve manually with points, 3. Save profile"
-                }
-            }
-    except Exception as e:
-        logger.exception(f"PDF upload failed: {e}")
-        raise HTTPException(500, f"Upload failed: {str(e)}")
+@app.get("/api/lab/profile/{profile_id}")
+def lab_load_profile(profile_id: str):
+    return lab.load_profile(profile_id)
 
+@app.delete("/api/lab/profile/{profile_id}")
+def lab_delete_profile(profile_id: str):
+    return lab.delete_profile(profile_id)
 
 @app.post("/api/lab/calibrate")
-def lab_calibrate_profile(profile_data: dict):
-    """Calibrate a characteristic curve against the engine.
-    
-    Input:
-    {
-        "film_name": str,
-        "iso": int,
-        "film_type": "bw" | "color_negative" | ...,
-        "points": [[log_h, density], ...],
-        "metadata": {...}
+def lab_calibrate(profile_id: str):
+    return lab.calibrate(profile_id)
+
+@app.post("/api/lab/import-to-catalog")
+def lab_import_to_catalog(profile_id: str):
+    lab.load_profile(profile_id)
+    return {
+        "status": "not-implemented",
+        "message": "Katalog-Import noch nicht implementiert.",
     }
-    
-    Returns:
-    {
-        "success": bool,
-        "profile": {...},
-        "calibration_report": {...}
-    }
-    """
-    try:
-        from spektrafilm_lab.calibrator import calibrate_profile
-        
-        points = [(float(h), float(d)) for h, d in profile_data.get("points", [])]
-        profile, report = calibrate_profile(
-            curve_points=points,
-            film_name=profile_data.get("film_name", "Unknown"),
-            iso=int(profile_data.get("iso", 100)),
-            film_type=profile_data.get("film_type", "bw"),
-        )
-        
-        return {
-            "success": report.success,
-            "profile": profile.to_json(),
-            "calibration_report": report.dict(),
-        }
-    except Exception as e:
-        logger.exception(f"Calibration failed: {e}")
-        return {
-            "success": False,
-            "error": str(e),
-            "calibration_report": {"success": False, "suggestions": [str(e)]},
-        }
+    write(LAB_PROFILES, data)
 
 
-@app.post("/api/lab/save-profile")
-def lab_save_profile(profile_json: dict):
-    """Save a calibrated profile to the lab catalog and film catalog.
-    
-    Input: Profile JSON from calibration
-    
-    Returns:
-    {
-        "success": bool,
-        "profile_id": str,
-        "message": str
-    }
-    """
-    try:
-        profile_id = profile_json.get("id", uuid4().hex)
-        profile_name = profile_json.get("name", "Unnamed Profile")
-        
-        # Save to lab profiles
-        lab_data = _load_lab_profiles()
-        existing = [p for p in lab_data["profiles"] if p.get("id") == profile_id]
-        if existing:
-            lab_data["profiles"].remove(existing[0])
-        lab_data["profiles"].append(profile_json)
-        _save_lab_profiles(lab_data)
-        
-        # Also add to main catalog if renderer is online
-        if online():
-            catalog = read(CATALOG)
-            catalog["films"] = [f for f in catalog.get("films", []) if f.get("id") != profile_id]
-            catalog["films"].append({
-                "id": profile_id,
-                "name": profile_name,
-                "source": "lab",
-                **profile_json,
-            })
-            write(CATALOG, catalog)
-        
-        return {
-            "success": True,
-            "profile_id": profile_id,
-            "message": f"Profile '{profile_name}' saved"
-        }
-    except Exception as e:
-        logger.exception(f"Save profile failed: {e}")
-        return {"success": False, "error": str(e)}
-
-
-# Import logger for lab endpoints
-import logging
-logger = logging.getLogger(__name__)

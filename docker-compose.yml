@@ -24,7 +24,7 @@ services:
     
     # Zugriff: Bindung an konfigurierte IP und Port
     ports:
-      - "${FILMLAB_BIND_IP}:${FILMLAB_PORT:-8091}:8000"
+      - "${FILMLAB_BIND_IP:-0.0.0.0}:${FILMLAB_PORT:-8091}:8000"
     
     environment:
       PYTHONDONTWRITEBYTECODE: "1"
@@ -47,9 +47,6 @@ services:
     
     volumes:
       - exchange:/exchange
-      - ./docker/shared.py:/app/shared.py:ro
-      - ./docker/gui.py:/app/gui.py:ro
-      - ./docker/index.html:/app/index.html:ro
     
     healthcheck:
       test:
@@ -106,8 +103,6 @@ services:
     
     volumes:
       - exchange:/exchange
-      - ./docker/shared.py:/app/shared.py:ro
-      - ./docker/renderer.py:/app/renderer.py:ro
 
 volumes:
   exchange:
