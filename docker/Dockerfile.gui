@@ -9,7 +9,9 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
 RUN python -m pip install --no-cache-dir --only-binary=:all: \
     fastapi==0.168.3 \
     uvicorn==0.58.0 \
-    python-multipart==0.0.37
+    python-multipart==0.0.37 \
+    pydantic~=2.6 \
+    pymupdf~=1.24
 
 RUN install -d -o 10001 -g 10001 /exchange /app
 
@@ -41,6 +43,7 @@ PY
 COPY --chown=10001:10001 docker/gui.py /app/gui.py
 COPY --chown=10001:10001 docker/shared.py /app/shared.py
 COPY --chown=10001:10001 docker/index.html /app/index.html
+COPY --chown=10001:10001 src/spektrafilm_lab /app/spektrafilm_lab
 
 USER 10001:10001
 WORKDIR /app

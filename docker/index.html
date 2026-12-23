@@ -62,10 +62,87 @@ button{cursor:pointer}button:disabled{opacity:.5;cursor:default}.primary{backgro
     <output id="status" aria-live="polite"></output>
   </div>
 </section>
-<section id="labor" class="page" hidden><h1>Kennlinienlabor</h1>
-  <p>Schreibgeschützte Ansicht der geladenen Film- und Papierprofile. Die Kurven stammen aus den spektrafilm-Paketen, nicht aus einer Messung dieses FILMLAB-Stacks.</p>
-  <label>Profil<select id="lab"></select></label><output id="labnote"></output>
-  <svg id="plot" viewBox="0 0 650 315" role="img" aria-label="Profilkennlinien: Dichte über log-Belichtung"></svg>
+<section id="labor" class="page" hidden>
+<h1>Kennlinienlabor · Profil-Editor</h1>
+<div class="lab-tabs" role="tablist" style="display:flex;gap:12px;margin:16px 0;border-bottom:1px solid var(--line);padding-bottom:8px;">
+  <button class="lab-tab" data-tab="lab-view" aria-selected="true">01 Bestehende Profile</button>
+  <button class="lab-tab" data-tab="lab-upload">02 PDF-Import</button>
+  <button class="lab-tab" data-tab="lab-editor">03 Kurven-Editor</button>
+  <button class="lab-tab" data-tab="lab-manage">04 Verwalten</button>
+</div>
+
+<div id="lab-view" class="lab-panel">
+  <p>Laden Sie die verfügbaren Profile aus dem Katalog ein. Die Kurvendata stammt aus spektrafilm-Paketen.</p>
+  <label>Profil anzeigen
+    <select id="lab-profile-select"></select>
+  </label>
+  <output id="lab-profile-info" style="display:block;margin:12px 0;white-space:pre-wrap;font-family:monospace;font-size:12px;"></output>
+  <svg id="lab-plot" viewBox="0 0 650 315" role="img" aria-label="Profilkennlinien" style="width:100%;max-height:400px;background:var(--panel)"></svg>
+</div>
+
+<div id="lab-upload" class="lab-panel" hidden>
+  <p>Laden Sie ein PDF-Datenblatt hoch. Das System versucht, die Kennlinien automatisch zu extrahieren.</p>
+  <label>PDF-Dateiablage
+    <input type="file" id="lab-pdf-input" accept=".pdf" style="padding:20px;text-align:center;">
+  </label>
+  <button id="lab-extract-btn" class="primary" style="width:100%;margin:12px 0;" disabled>Kennlinien extrahieren</button>
+  <output id="lab-extract-status" style="display:block;white-space:pre-wrap;"></output>
+  <div id="lab-extract-results" hidden>
+    <h2>Extrahierte Kurven</h2>
+    <select id="lab-curve-select" style="width:100%;margin:8px 0;">
+      <option>Wählen Sie eine Kurve …</option>
+    </select>
+    <svg id="lab-extract-plot" viewBox="0 0 650 315" style="width:100%;max-height:300px;background:var(--panel);margin:12px 0;"></svg>
+    <button id="lab-import-curve-btn" class="primary">In Editor importieren</button>
+  </div>
+</div>
+
+<div id="lab-editor" class="lab-panel" hidden>
+  <p>Bearbeiten Sie eine charakteristische Kurve interaktiv. Klicken Sie auf den Graph, um Punkte hinzuzufügen. Rechtsklick zum Löschen.</p>
+  
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
+    <div>
+      <h3>Filmtexte</h3>
+      <label>Filmname
+        <input type="text" id="lab-name" placeholder="z.B. Ilford HP5 Plus" style="width:100%;">
+      </label>
+      <label>ISO
+        <input type="number" id="lab-iso" value="100" min="1" max="12800" style="width:100%;">
+      </label>
+      <label>Filmtyp
+        <select id="lab-type" style="width:100%;">
+          <option value="bw">Schwarzweiß</option>
+          <option value="color_negative">Farbnegativ</option>
+          <option value="color_slide">Farbdia</option>
+          <option value="motion_picture">Bewegtbild</option>
+        </select>
+      </label>
+      <label>Entwickler
+        <input type="text" id="lab-developer" placeholder="z.B. ILFOTEC HC 1+31" style="width:100%;">
+      </label>
+    </div>
+    <div>
+      <h3>Kurven-CSV</h3>
+      <textarea id="lab-csv" placeholder="log_h,density&#10;0.5,0.05&#10;1.0,0.10&#10;..." style="width:100%;height:150px;font-family:monospace;font-size:12px;"></textarea>
+      <button id="lab-parse-csv-btn" class="primary" style="width:100%;margin-top:8px;">CSV einlesen</button>
+    </div>
+  </div>
+  
+  <svg id="lab-editor-plot" viewBox="0 0 650 315" role="img" aria-label="Interaktiver Kurveneditor" style="width:100%;max-height:400px;background:var(--panel);margin:16px 0;border:1px solid var(--line);cursor:crosshair;"></svg>
+  <output id="lab-editor-status" style="display:block;margin:8px 0;"></output>
+  
+  <div style="display:flex;gap:12px;margin:12px 0;">
+    <button id="lab-clear-curve-btn">Kurve löschen</button>
+    <button id="lab-export-csv-btn">CSV exportieren</button>
+    <button id="lab-calibrate-btn" class="primary" style="flex:1;">Kalibrieren</button>
+  </div>
+</div>
+
+<div id="lab-manage" class="lab-panel" hidden>
+  <p>Verwalten Sie gespeicherte Profile aus dem Labor.</p>
+  <div id="lab-profiles-list" style="display:grid;gap:12px;"></div>
+  <output id="lab-manage-status"></output>
+</div>
 </section>
 <section id="modell" class="page" hidden><h1>Modell</h1>
   <p>Film-Modellierung mit spektrafilm von Andrea Volpato. Die Simulation führt lineares RGB durch virtuelles Negativ, Papier und Scan. Die spektralen Papier- und Scannerumrechnungen nutzen interne Interpolationstabellen. Das Bild wird nicht durch ein einzelnes Farb-LUT ersetzt.</p>
@@ -87,7 +164,7 @@ async function api(path,init){
   if(!r.ok)throw Error(typeof d.detail==="string"?d.detail:JSON.stringify(d.detail));
   return d;
 }
-const post=(p,body)=>api(p,{method:"POST",body});
+const post=(p,body)=>api(p,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
 const action=(id,f,where="status")=>el(id).onclick=async()=>{try{await f()}catch(e){text(where,e.message)}};
 function route(){
   let id=location.hash.slice(1);
@@ -216,4 +293,336 @@ async function poll(){
   }catch(e){text("status",e.message)}finally{polling=false}
 }
 setInterval(poll,2000);poll();
+
+// ===== Kennlinienlabor (Characteristic Curve Laboratory) =====
+let labState = { curves: [], currentCurve: null };
+
+// Tab management
+document.querySelectorAll(".lab-tab").forEach(btn => {
+  btn.onclick = function() {
+    const tabId = this.dataset.tab;
+    document.querySelectorAll(".lab-tab").forEach(b => b.setAttribute("aria-selected", "false"));
+    this.setAttribute("aria-selected", "true");
+    document.querySelectorAll(".lab-panel").forEach(p => p.hidden = true);
+    document.getElementById(tabId).hidden = false;
+    if(tabId === "lab-view") labInitViewTab();
+    else if(tabId === "lab-editor") labInitEditorTab();
+    else if(tabId === "lab-manage") labInitManageTab();
+  };
+});
+
+// Tab 1: View existing profiles
+function labInitViewTab() {
+  const sel = el("lab-profile-select");
+  const profiles = [...c.films, ...c.papers];
+  opts("lab-profile-select", profiles.map(p => [p.id, p.name]), val("lab-profile-select"));
+  el("lab-profile-select").onchange = labShowProfile;
+  labShowProfile();
+}
+
+function labShowProfile() {
+  const id = val("lab-profile-select");
+  const p = [...c.films, ...c.papers].find(x => x.id === id);
+  if (!p) { el("lab-plot").innerHTML = ""; el("lab-profile-info").textContent = ""; return; }
+  
+  el("lab-profile-info").textContent = `${p.name}\nISO ${p.iso} · ${p.mode}\nDichte: ${p.density || "unbekannt"}`;
+  labDrawCurve(el("lab-plot"), p.curve || []);
+}
+
+// Tab 2: PDF Upload & Extract
+el("lab-pdf-input").onchange = function() {
+  el("lab-extract-btn").disabled = !this.files.length;
+};
+
+action("lab-extract-btn", async () => {
+  const file = el("lab-pdf-input").files[0];
+  if (!file) return;
+  
+  const fd = new FormData();
+  fd.append("pdf", file);
+  text("lab-extract-status", "Extrahiere Kennlinien …");
+  
+  try {
+    const r = await api("/api/lab/extract", { method: "POST", body: fd });
+    if (r.success && r.curves && r.curves.length) {
+      labState.curves = r.curves;
+      opts("lab-curve-select", r.curves.map((c, i) => [String(i), `Kurve ${i + 1} · ${c.channel || "BW"}`]));
+      el("lab-extract-results").hidden = false;
+      text("lab-extract-status", `✓ ${r.curves.length} Kurven gefunden`);
+    } else {
+      text("lab-extract-status", "⚠ Automatische Extraktion nicht verfügbar.\nBitte nutzen Sie den CSV-Import im Editor.");
+      el("lab-extract-results").hidden = true;
+    }
+  } catch (e) {
+    text("lab-extract-status", `✗ Fehler: ${e.message}`);
+  }
+}, "lab-extract-status");
+
+el("lab-curve-select").onchange = () => {
+  const idx = parseInt(val("lab-curve-select"));
+  const curve = labState.curves[idx];
+  if (curve) {
+    labDrawCurve(el("lab-extract-plot"), curve.points || []);
+  }
+};
+
+action("lab-import-curve-btn", () => {
+  const idx = parseInt(val("lab-curve-select"));
+  const curve = labState.curves[idx];
+  if (!curve) return;
+  
+  el("lab-name").value = curve.metadata?.film_name || "";
+  el("lab-iso").value = curve.metadata?.iso || 100;
+  el("lab-type").value = curve.metadata?.film_type || "bw";
+  el("lab-developer").value = curve.metadata?.developer || "";
+  
+  const csv = ["log_h,density", ...curve.points.map(p => `${p.log_h},${p.density}`)].join("\n");
+  el("lab-csv").value = csv;
+  
+  location.hash = "#labor";
+  setTimeout(() => document.querySelectorAll(".lab-tab")[2].click(), 100);
+});
+
+// Tab 3: Interactive Curve Editor
+let labEditorPoints = [];
+let labEditorBounds = null;
+
+function labInitEditorTab() {
+  if (labEditorPoints.length) labDrawEditorCurve();
+}
+
+el("lab-editor-plot").onclick = function(e) {
+  if (labEditorBounds === null) labCalcEditorBounds();
+  const rect = this.getBoundingClientRect();
+  const svgRect = el("lab-editor-plot").getBoundingClientRect();
+  
+  const x = (e.clientX - svgRect.left) / svgRect.width * 650;
+  const y = (e.clientY - svgRect.top) / svgRect.height * 315;
+  
+  if (x > 46 && x < 611 && y > 32 && y < 263) {
+    const log_h = labEditorBounds.h0 + (x - 46) / 565 * (labEditorBounds.h1 - labEditorBounds.h0);
+    const density = labEditorBounds.d0 + (263 - y) / 231 * (labEditorBounds.d1 - labEditorBounds.d0);
+    
+    labEditorPoints.push({ log_h, density });
+    labEditorPoints.sort((a, b) => a.log_h - b.log_h);
+    labDrawEditorCurve();
+    text("lab-editor-status", `${labEditorPoints.length} Punkte. Rechtsklick zum Löschen.`);
+  }
+};
+
+el("lab-editor-plot").oncontextmenu = function(e) {
+  e.preventDefault();
+  if (labEditorBounds === null) labCalcEditorBounds();
+  const svgRect = el("lab-editor-plot").getBoundingClientRect();
+  const x = (e.clientX - svgRect.left) / svgRect.width * 650;
+  const y = (e.clientY - svgRect.top) / svgRect.height * 315;
+  
+  if (x > 46 && x < 611 && y > 32 && y < 263) {
+    const tolerance = 10;
+    labEditorPoints = labEditorPoints.filter(p => {
+      const px = 46 + 565 * (p.log_h - labEditorBounds.h0) / (labEditorBounds.h1 - labEditorBounds.h0);
+      const py = 263 - 231 * (p.density - labEditorBounds.d0) / (labEditorBounds.d1 - labEditorBounds.d0);
+      return Math.sqrt((px - x) ** 2 + (py - y) ** 2) > tolerance;
+    });
+    labDrawEditorCurve();
+  }
+};
+
+action("lab-parse-csv-btn", () => {
+  const csv = el("lab-csv").value.trim().split("\n");
+  labEditorPoints = [];
+  
+  for (let i = 1; i < csv.length; i++) {
+    const [h, d] = csv[i].split(",").map(parseFloat);
+    if (!isNaN(h) && !isNaN(d)) {
+      labEditorPoints.push({ log_h: h, density: d });
+    }
+  }
+  
+  labEditorPoints.sort((a, b) => a.log_h - b.log_h);
+  labDrawEditorCurve();
+  text("lab-editor-status", `${labEditorPoints.length} Punkte aus CSV geladen`);
+});
+
+action("lab-clear-curve-btn", () => {
+  if (confirm("Alle Punkte löschen?")) {
+    labEditorPoints = [];
+    labEditorBounds = null;
+    el("lab-editor-plot").innerHTML = "";
+    text("lab-editor-status", "Kurve gelöscht");
+  }
+});
+
+action("lab-export-csv-btn", () => {
+  const csv = ["log_h,density", ...labEditorPoints.map(p => `${p.log_h.toFixed(6)},${p.density.toFixed(6)}`)].join("\n");
+  const blob = new Blob([csv], { type: "text/csv" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${el("lab-name").value || "profile"}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+action("lab-calibrate-btn", async () => {
+  if (!el("lab-name").value) {
+    text("lab-editor-status", "✗ Filmname erforderlich");
+    return;
+  }
+  if (labEditorPoints.length < 3) {
+    text("lab-editor-status", "✗ Mindestens 3 Punkte erforderlich");
+    return;
+  }
+  
+  text("lab-editor-status", "Kalibriere …");
+  
+  try {
+    const r = await post("/api/lab/calibrate", {
+      film_name: el("lab-name").value,
+      iso: parseInt(el("lab-iso").value),
+      film_type: el("lab-type").value,
+      points: labEditorPoints.map(p => [p.log_h, p.density]),
+      metadata: { developer: el("lab-developer").value }
+    });
+    
+    if (r.success) {
+      labState.currentProfile = r.profile;
+      text("lab-editor-status", `✓ Kalibrierng erfolgreich\nRMSE: ${r.calibration_report.rmse_density?.toFixed(4)} D\nAbweichung max: ${r.calibration_report.max_deviation_density?.toFixed(4)} D`);
+      
+      if (confirm("Profil im Katalog speichern?")) {
+        const sr = await post("/api/lab/save-profile", r.profile);
+        if (sr.success) {
+          text("lab-editor-status", sr.message);
+          setTimeout(() => { 
+            labState.curves = []; 
+            labEditorPoints = []; 
+            el("lab-name").value = ""; 
+            labInitManageTab(); 
+          }, 2000);
+        }
+      }
+    } else {
+      text("lab-editor-status", `✗ ${r.error}`);
+    }
+  } catch (e) {
+    text("lab-editor-status", `✗ Fehler: ${e.message}`);
+  }
+}, "lab-editor-status");
+
+function labCalcEditorBounds() {
+  if (labEditorPoints.length) {
+    labEditorBounds = {
+      h0: Math.min(...labEditorPoints.map(p => p.log_h)) - 0.5,
+      h1: Math.max(...labEditorPoints.map(p => p.log_h)) + 0.5,
+      d0: Math.min(0, ...labEditorPoints.map(p => p.density)) - 0.1,
+      d1: Math.max(0.01, ...labEditorPoints.map(p => p.density)) + 0.2
+    };
+  } else {
+    labEditorBounds = { h0: 0, h1: 4, d0: 0, d1: 2 };
+  }
+}
+
+function labDrawEditorCurve() {
+  labCalcEditorBounds();
+  labDrawCurveWithBounds(el("lab-editor-plot"), labEditorPoints, labEditorBounds);
+}
+
+// Tab 4: Manage profiles
+function labInitManageTab() {
+  api("/api/lab/profiles").then(r => {
+    const list = el("lab-profiles-list");
+    if (!r.profiles || !r.profiles.length) {
+      list.innerHTML = "<p style='color:var(--dim)'>Noch keine Profile im Labor gespeichert.</p>";
+      return;
+    }
+    
+    list.innerHTML = "";
+    r.profiles.forEach(p => {
+      const div = document.createElement("div");
+      div.style.cssText = "border:1px solid var(--line);padding:12px;border-radius:0;";
+      div.innerHTML = `
+        <strong>${p.name}</strong> (ISO ${p.iso})<br>
+        <span style="color:var(--dim);font-size:12px;">Kalibriert: ${p.calibration?.rmse?.toFixed(4)} D RMSE</span><br>
+        <button onclick="labDeleteProfile('${p.id}')" style="margin-top:8px;">Löschen</button>
+      `;
+      list.appendChild(div);
+    });
+  }).catch(e => {
+    el("lab-profiles-list").innerHTML = `<p style="color:red">Fehler: ${e.message}</p>`;
+  });
+}
+
+function labDeleteProfile(id) {
+  if (!confirm("Profil wirklich löschen?")) return;
+  text("lab-manage-status", "Löschen …");
+  // TODO: Implement delete endpoint in API
+  text("lab-manage-status", "Löschen nicht yet implemented");
+}
+
+// Drawing helpers
+function labDrawCurve(svg, points) {
+  if (!points || !points.length) {
+    svg.innerHTML = "";
+    return;
+  }
+  
+  const all_d = points.flat().filter(x => typeof x === "number");
+  if (!all_d.length) {
+    svg.innerHTML = "";
+    return;
+  }
+  
+  const h0 = Math.min(...points.map(p => p[0])) - 0.5;
+  const h1 = Math.max(...points.map(p => p[0])) + 0.5;
+  const d0 = Math.min(0, ...all_d) - 0.1;
+  const d1 = Math.max(0.01, ...all_d) + 0.2;
+  
+  labDrawCurveWithBounds(svg, points, { h0, h1, d0, d1 });
+}
+
+function labDrawCurveWithBounds(svg, points, bounds) {
+  svg.innerHTML = "";
+  
+  const X = x => 46 + 565 * (x - bounds.h0) / Math.max(bounds.h1 - bounds.h0, 1e-9);
+  const Y = y => 263 - 231 * (y - bounds.d0) / Math.max(bounds.d1 - bounds.d0, 1e-9);
+  
+  function add(tag, attr, text) {
+    const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    Object.entries(attr).forEach(([k, v]) => e.setAttribute(k, v));
+    if (text) e.textContent = text;
+    svg.appendChild(e);
+  }
+  
+  // Axes
+  add("path", { d: "M46 32V263H611", fill: "none", stroke: "#bcc3ca" });
+  
+  // Curve
+  if (points && points.length) {
+    let d = "";
+    let start = true;
+    for (const p of points) {
+      if (Array.isArray(p)) {
+        const h = p[0];
+        const density = p[1];
+        if (typeof h === "number" && typeof density === "number") {
+          d += (start ? "M" : "L") + X(h) + " " + Y(density) + " ";
+          start = false;
+        }
+      } else if (typeof p.log_h === "number" && typeof p.density === "number") {
+        d += (start ? "M" : "L") + X(p.log_h) + " " + Y(p.density) + " ";
+        start = false;
+      }
+    }
+    if (d) add("path", { d, fill: "none", stroke: "#ffba53", "stroke-width": "2" });
+  }
+  
+  // Labels
+  add("text", { x: 12, y: 28, fill: "#f0f1f2" }, "D");
+  add("text", { x: 46, y: 284, fill: "#f0f1f2" }, bounds.h0.toFixed(1));
+  add("text", { x: 564, y: 284, fill: "#f0f1f2" }, bounds.h1.toFixed(1));
+  add("text", { x: 274, y: 305, fill: "#f0f1f2" }, "log-Belichtung");
+}
+
+// Initial load
+labInitViewTab();
 </script></body></html>
