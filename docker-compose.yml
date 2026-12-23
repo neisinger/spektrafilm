@@ -5,7 +5,7 @@ services:
   gui:
     build:
       context: .
-      dockerfile: docker/Dockerfile.gui
+      dockerfile: ./docker/Dockerfile.gui
     
     init: true
     restart: unless-stopped
@@ -70,7 +70,7 @@ services:
   spektrafilm:
     build:
       context: .
-      dockerfile: docker/Dockerfile.renderer
+      dockerfile: ./docker/Dockerfile.renderer
     
     init: true
     restart: unless-stopped

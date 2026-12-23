@@ -20,7 +20,7 @@ services:
   gui:
     build:
       context: .
-      dockerfile: docker/Dockerfile.gui
+      dockerfile: ./docker/Dockerfile.gui
     init: true
     restart: unless-stopped
     cap_drop:
@@ -71,7 +71,7 @@ services:
   spektrafilm:
     build:
       context: .
-      dockerfile: docker/Dockerfile.renderer
+      dockerfile: ./docker/Dockerfile.renderer
     init: true
     restart: unless-stopped
     network_mode: none
@@ -158,6 +158,25 @@ docker exec filmlab-gui hostname -I
 
 ## Fehlerbehebung in Portainer
 
+### "Build Error: lstat /data/compose/*/docker: no such file or directory"
+**Root Cause:** Dockerfile-Pfade waren nicht explizit relativ zum Build-Kontext.
+
+**Lösung:** 
+- Stelle sicher, dass deine `docker-compose.yml` folgende Einträge hat:
+  ```yaml
+  gui:
+    build:
+      context: .
+      dockerfile: ./docker/Dockerfile.gui
+  
+  spektrafilm:
+    build:
+      context: .
+      dockerfile: ./docker/Dockerfile.renderer
+  ```
+- Wichtig: `./docker/` statt `docker/` als Präfix verwenden
+- Stack **neu deployen** (alte Version löschen und neu erstellen)
+
 ### "Port bereits in Verwendung"
 1. Stack → filmlab → Logs
 2. Wenn Port-Fehler: Ändere `FILMLAB_PORT` zu `8092` oder höher
@@ -211,3 +230,4 @@ Healthcheck in Portainer:
 ---
 
 **Probleme?** Siehe: `PORTAINER_SETUP.md` im Repo für ausführliche Doku
+
