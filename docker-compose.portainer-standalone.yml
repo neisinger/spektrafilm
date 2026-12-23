@@ -2,11 +2,7 @@ version: "3.8"
 
 services:
   gui:
-    image: spektrafilm-gui:latest
-    build:
-      context: https://github.com/neisinger/spektrafilm.git#main
-      dockerfile: docker/Dockerfile.gui
-    
+    image: ghcr.io/neisinger/spektrafilm/spektrafilm-gui:latest
     init: true
     restart: unless-stopped
     cap_drop:
@@ -53,11 +49,7 @@ services:
         condition: service_started
 
   spektrafilm:
-    image: spektrafilm-renderer:latest
-    build:
-      context: https://github.com/neisinger/spektrafilm.git#main
-      dockerfile: docker/Dockerfile.renderer
-    
+    image: ghcr.io/neisinger/spektrafilm/spektrafilm-renderer:latest
     init: true
     restart: unless-stopped
     network_mode: none
