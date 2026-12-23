@@ -41,6 +41,9 @@ dependencies = [
     # package ships the `spektrafilm-lut` entry point, but they are not
     # required by the core runtime.
     "markdown~=3.7",
+    # Characteristic curve lab (Kennlinienlabor) dependencies.
+    "PyMuPDF~=1.24",
+    "pydantic~=2.6",
 ]
 
 [project.optional-dependencies]

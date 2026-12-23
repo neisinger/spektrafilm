@@ -166,3 +166,214 @@ def asset(jid: str, name: str):
     if name.endswith(".tiff"):
         return FileResponse(path, media_type="image/tiff", filename="aurelis-" + jid[:8] + "-" + name)
     return FileResponse(path, media_type="image/png")
+
+
+# ============================================================================
+# Kennlinienlabor (Characteristic Curve Laboratory) API Endpoints
+# ============================================================================
+
+LAB_DIR = ROOT / "lab"
+LAB_PROFILES = LAB_DIR / "profiles.json"
+LAB_UPLOADS = LAB_DIR / "uploads"
+
+for d in (LAB_DIR, LAB_UPLOADS):
+    d.mkdir(exist_ok=True)
+
+
+def _init_lab_profiles():
+    """Initialize lab profiles catalog if not exists."""
+    if not LAB_PROFILES.is_file():
+        write(LAB_PROFILES, {"profiles": [], "last_updated": time.time()})
+
+
+def _load_lab_profiles():
+    """Load lab profiles from storage."""
+    _init_lab_profiles()
+    return read(LAB_PROFILES)
+
+
+def _save_lab_profiles(data):
+    """Save lab profiles to storage."""
+    data["last_updated"] = time.time()
+    write(LAB_PROFILES, data)
+
+
+@app.get("/api/lab/status")
+def lab_status():
+    """Check lab availability and status."""
+    try:
+        profiles = _load_lab_profiles()
+        return {
+            "ready": True,
+            "profile_count": len(profiles.get("profiles", [])),
+            "storage_path": str(LAB_DIR),
+        }
+    except Exception as e:
+        return {"ready": False, "error": str(e)}
+
+
+@app.get("/api/lab/profiles")
+def lab_list_profiles():
+    """List all stored profiles."""
+    profiles_data = _load_lab_profiles()
+    return {"profiles": profiles_data.get("profiles", [])}
+
+
+@app.post("/api/lab/extract")
+async def lab_extract_curves(pdf: UploadFile = File(...)):
+    """Upload PDF and extract characteristic curves.
+    
+    Returns:
+    {
+        "success": bool,
+        "message": str,
+        "curves": [
+            {
+                "channel": "bw" or "R"/"G"/"B",
+                "metadata": {...},
+                "points": [[log_h, density], ...],
+            }
+        ],
+        "upload_id": str (for reference)
+    }
+    """
+    if pdf.content_type != "application/pdf":
+        raise HTTPException(400, "Nur PDF-Dateien erlaubt.")
+    
+    upload_id = uuid4().hex
+    upload_path = LAB_UPLOADS / upload_id / pdf.filename
+    upload_path.parent.mkdir(parents=True, exist_ok=True)
+    
+    try:
+        # Save uploaded PDF
+        with upload_path.open("wb") as f:
+            shutil.copyfileobj(pdf.file, f, MIB)
+        
+        # Try to extract curves (will fail gracefully if PDF parser not ready)
+        try:
+            from spektrafilm_lab.pdf_parser import extract_curves_from_pdf
+            curves = extract_curves_from_pdf(str(upload_path))
+            curve_data = []
+            for curve in curves:
+                curve_data.append({
+                    "channel": curve.channel or "bw",
+                    "metadata": curve.metadata.dict(),
+                    "points": [[pt.log_h, pt.density] for pt in curve.points],
+                })
+            return {
+                "success": True,
+                "message": f"Extracted {len(curves)} curve(s) from PDF",
+                "curves": curve_data,
+                "upload_id": upload_id,
+            }
+        except (ImportError, NotImplementedError) as e:
+            # PDF parser not ready, return manual import instructions
+            return {
+                "success": False,
+                "message": "Automatic extraction not ready; please import curves manually",
+                "details": str(e),
+                "upload_id": upload_id,
+                "manual_import": {
+                    "instructions": "1. View the PDF, 2. Create curve manually with points, 3. Save profile"
+                }
+            }
+    except Exception as e:
+        logger.exception(f"PDF upload failed: {e}")
+        raise HTTPException(500, f"Upload failed: {str(e)}")
+
+
+@app.post("/api/lab/calibrate")
+def lab_calibrate_profile(profile_data: dict):
+    """Calibrate a characteristic curve against the engine.
+    
+    Input:
+    {
+        "film_name": str,
+        "iso": int,
+        "film_type": "bw" | "color_negative" | ...,
+        "points": [[log_h, density], ...],
+        "metadata": {...}
+    }
+    
+    Returns:
+    {
+        "success": bool,
+        "profile": {...},
+        "calibration_report": {...}
+    }
+    """
+    try:
+        from spektrafilm_lab.calibrator import calibrate_profile
+        
+        points = [(float(h), float(d)) for h, d in profile_data.get("points", [])]
+        profile, report = calibrate_profile(
+            curve_points=points,
+            film_name=profile_data.get("film_name", "Unknown"),
+            iso=int(profile_data.get("iso", 100)),
+            film_type=profile_data.get("film_type", "bw"),
+        )
+        
+        return {
+            "success": report.success,
+            "profile": profile.to_json(),
+            "calibration_report": report.dict(),
+        }
+    except Exception as e:
+        logger.exception(f"Calibration failed: {e}")
+        return {
+            "success": False,
+            "error": str(e),
+            "calibration_report": {"success": False, "suggestions": [str(e)]},
+        }
+
+
+@app.post("/api/lab/save-profile")
+def lab_save_profile(profile_json: dict):
+    """Save a calibrated profile to the lab catalog and film catalog.
+    
+    Input: Profile JSON from calibration
+    
+    Returns:
+    {
+        "success": bool,
+        "profile_id": str,
+        "message": str
+    }
+    """
+    try:
+        profile_id = profile_json.get("id", uuid4().hex)
+        profile_name = profile_json.get("name", "Unnamed Profile")
+        
+        # Save to lab profiles
+        lab_data = _load_lab_profiles()
+        existing = [p for p in lab_data["profiles"] if p.get("id") == profile_id]
+        if existing:
+            lab_data["profiles"].remove(existing[0])
+        lab_data["profiles"].append(profile_json)
+        _save_lab_profiles(lab_data)
+        
+        # Also add to main catalog if renderer is online
+        if online():
+            catalog = read(CATALOG)
+            catalog["films"] = [f for f in catalog.get("films", []) if f.get("id") != profile_id]
+            catalog["films"].append({
+                "id": profile_id,
+                "name": profile_name,
+                "source": "lab",
+                **profile_json,
+            })
+            write(CATALOG, catalog)
+        
+        return {
+            "success": True,
+            "profile_id": profile_id,
+            "message": f"Profile '{profile_name}' saved"
+        }
+    except Exception as e:
+        logger.exception(f"Save profile failed: {e}")
+        return {"success": False, "error": str(e)}
+
+
+# Import logger for lab endpoints
+import logging
+logger = logging.getLogger(__name__)
